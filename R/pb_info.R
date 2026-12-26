@@ -150,6 +150,7 @@ pb_info <- function(repo = guess_repo(),
         api_download_url = "",
         id = "",
         state = "",
+        private = FALSE,
         stringsAsFactors = FALSE
       ))
   }
@@ -165,6 +166,20 @@ pb_info <- function(repo = guess_repo(),
 
   # get release assets and metadata for each release
   info <- get_release_assets(releases = releases, r = r, .token = .token)
+
+  if (!is.null(info) && nrow(info) > 0) {
+    info$private <- tryCatch(
+      isTRUE(
+        gh::gh(
+          "/repos/:owner/:repo",
+          owner = r[[1]],
+          repo = r[[2]],
+          .token = .token
+        )$private
+      ),
+      error = function(e) FALSE
+    )
+  }
 
   return(info)
 }
