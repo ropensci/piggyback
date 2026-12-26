@@ -96,7 +96,7 @@ pb_download <- function(file = NULL,
 
   resp <- lapply(seq_along(df$id), function(i)
     gh_download_asset(
-      browser_download_url = df$browser_download_url[i],
+      browser_download_url = if (isTRUE(df$private[i])) NULL else df$browser_download_url[i],
       api_download_url = df$api_download_url[i],
       destfile = df$dest[i],
       overwrite = overwrite,
@@ -133,18 +133,27 @@ gh_download_asset <- function(browser_download_url,
     httr::add_headers(Authorization = paste("token", .token))
   }
 
-  # Attempt download via browser download URL to avoid ratelimiting
-  resp <- httr::RETRY(
-    verb = "GET",
-    url = browser_download_url,
-    httr::add_headers(Accept = "application/octet-stream"),
-    auth_token,
-    httr::write_disk(destfile, overwrite = overwrite),
-    progress
-  )
+  # Attempt download via browser download URL to avoid ratelimiting (public repos only)
+  use_browser_url <- is.character(browser_download_url) &&
+    length(browser_download_url) == 1 &&
+    !is.na(browser_download_url) &&
+    nzchar(browser_download_url)
 
-  # Fall back to api.github.com download if browser url returns http error
-  if (httr::http_error(resp)){
+  if (use_browser_url) {
+    resp <- httr::RETRY(
+      verb = "GET",
+      url = browser_download_url,
+      httr::add_headers(Accept = "application/octet-stream"),
+      auth_token,
+      httr::write_disk(destfile, overwrite = overwrite),
+      progress
+    )
+  } else {
+    resp <- NULL
+  }
+
+  # Fall back to api.github.com download if browser url was skipped or returns http error
+  if (is.null(resp) || httr::http_error(resp)){
     resp <- httr::RETRY(
       verb = "GET",
       url = api_download_url,

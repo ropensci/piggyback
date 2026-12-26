@@ -169,3 +169,86 @@ test_that("pb_read can accept a custom read_function",{
   )
   expect_equal(nrow(mtcars), nrow(test_parquet))
 })
+
+context("Private repo download")
+
+test_that("pb_download skips browser_download_url for private repos and uses it for public repos", {
+  dest_dir <- tempfile("pb_test_")
+  dir.create(dest_dir)
+  withr::defer({
+    .pb_cache_clear()
+    unlink(dest_dir, recursive = TRUE)
+  })
+
+  for (is_private in c(TRUE, FALSE)) {
+    .pb_cache_clear()
+    requested_urls <- character()
+
+    testthat::local_mocked_bindings(
+      gh = function(endpoint, ...) {
+        if (grepl("/releases/latest$", endpoint)) {
+          return(list(tag_name = "v1"))
+        }
+        if (grepl("/releases/.*/assets$", endpoint)) {
+          return(list(list(
+            id = 100L,
+            name = "iris_example.csv",
+            size = 10L,
+            updated_at = "2024-01-01T00:00:00Z",
+            browser_download_url = "https://github.com/owner/repo/releases/download/v1/iris_example.csv",
+            state = "uploaded"
+          )))
+        }
+        if (grepl("/releases$", endpoint)) {
+          return(list(list(
+            id = 10L,
+            tag_name = "v1",
+            name = "v1",
+            body = "Release",
+            draft = FALSE,
+            created_at = "2024-01-01T00:00:00Z",
+            published_at = "2024-01-01T00:00:00Z",
+            html_url = "https://github.com/owner/repo/releases/tag/v1",
+            upload_url = "https://uploads.github.com/repos/owner/repo/releases/10/assets{?name,label}",
+            assets = list(list(id = 100L))
+          )))
+        }
+        if (identical(endpoint, "/repos/:owner/:repo")) {
+          return(list(private = is_private))
+        }
+        stop("Unexpected gh endpoint: ", endpoint)
+      },
+      .package = "gh"
+    )
+
+    testthat::local_mocked_bindings(
+      RETRY = function(verb, url, ...) {
+        requested_urls <<- c(requested_urls, url)
+        structure(list(status_code = 200L, url = url), class = "response")
+      },
+      .package = "httr"
+    )
+
+    pb_download(
+      file = "iris_example.csv",
+      dest = dest_dir,
+      repo = "owner/repo",
+      tag = "v1",
+      use_timestamps = FALSE,
+      show_progress = FALSE,
+      .token = "fake_token"
+    )
+
+    if (is_private) {
+      expect_equal(
+        requested_urls,
+        paste0(.gh_api_url(), "/repos/owner/repo/releases/assets/100")
+      )
+    } else {
+      expect_equal(
+        requested_urls,
+        "https://github.com/owner/repo/releases/download/v1/iris_example.csv"
+      )
+    }
+  }
+})
